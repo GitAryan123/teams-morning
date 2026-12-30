@@ -1,5 +1,9 @@
 {
   "clientId": "your-azure-app-client-id",
   "tenantId": "your-azure-ad-tenant-id",
-  "chatId": "19:your-chat-thread-id@thread.v2"
+  "_comment_option_1": "For 1-on-1 or group chats, specify chatId:",
+  "chatId": "19:your-chat-thread-id@thread.v2",
+  "_comment_option_2": "For Teams channels, specify teamId and channelId (and remove chatId):",
+  "teamId": "00000000-0000-0000-0000-000000000000",
+  "channelId": "19:your-channel-id@thread.tacv2"
 }

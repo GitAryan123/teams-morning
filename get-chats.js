@@ -1,12 +1,23 @@
 const fs = require("fs");
 const { PublicClientApplication } = require("@azure/msal-node");
+const {
+  CONFIG_FILE,
+  LOGIN_BASE_URL,
+  GRAPH_BASE_URL,
+  CHAT_DISCOVERY_SCOPES,
+} = require("./constants");
 
-const config = JSON.parse(fs.readFileSync("./config.json", "utf8"));
+if (!fs.existsSync(CONFIG_FILE)) {
+  console.error(`Missing ${CONFIG_FILE}. Please copy config.example.json to config.json first.`);
+  process.exit(1);
+}
+
+const config = JSON.parse(fs.readFileSync(CONFIG_FILE, "utf8"));
 
 const pca = new PublicClientApplication({
   auth: {
     clientId: config.clientId,
-    authority: `https://login.microsoftonline.com/${config.tenantId}`,
+    authority: `${LOGIN_BASE_URL}/${config.tenantId}`,
   },
 });
 
@@ -14,7 +25,7 @@ async function main() {
   console.log("Starting Microsoft login...");
 
   const result = await pca.acquireTokenByDeviceCode({
-    scopes: ["Chat.ReadBasic"],
+    scopes: CHAT_DISCOVERY_SCOPES,
     deviceCodeCallback: (response) => {
       console.log("\n========== RAW DEVICE RESPONSE ==========");
       console.log(JSON.stringify(response, null, 2));
@@ -25,7 +36,7 @@ async function main() {
   console.log("Login successful!");
   console.log("Signed in as:", result.account?.username);
 
-  const response = await fetch("https://graph.microsoft.com/v1.0/me/chats", {
+  const response = await fetch(`${GRAPH_BASE_URL}/me/chats`, {
     headers: {
       Authorization: `Bearer ${result.accessToken}`,
     },

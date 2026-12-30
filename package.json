@@ -7,6 +7,7 @@
     "start": "node send-teams.js",
     "send": "node send-teams.js",
     "get-chats": "node get-chats.js",
+    "get-channels": "node get-channels.js",
     "test-device-code": "node test-device-code.js"
   },
   "keywords": [],

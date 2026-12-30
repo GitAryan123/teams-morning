@@ -1,16 +1,17 @@
 # Teams Morning Message Bot 🌅
 
-An automated script that sends a daily morning greeting to a specified Microsoft Teams chat using Microsoft Graph API and MSAL Node (`@azure/msal-node`).
+An automated script that sends a daily morning greeting to a specified Microsoft Teams chat or Teams channel using Microsoft Graph API and MSAL Node (`@azure/msal-node`).
 
 ---
 
 ## Features
 
 - **OAuth 2.0 Device Code Flow**: Authenticates directly with your Microsoft 365 work/school account without exposing personal passwords.
+- **Support for Both Chats and Channels**: Seamlessly send greetings to a 1-on-1 / group chat or to a specific channel inside a Team.
 - **Persistent Token Cache**: Caches tokens locally in `token-cache.json` using MSAL's cache plugin so you only need to complete the interactive device code login once. Silent token refreshes occur automatically thereafter.
-- **Time Window Restriction**: Ensures messages are only sent before **10:30 AM** (configurable in [send-teams.js](file:///c:/teams-morning/send-teams.js)).
+- **Time Window Restriction**: Ensures messages are only sent before **10:30 AM** (configured in [constants.js](file:///c:/teams-morning/constants.js)).
 - **Once-Per-Day Guard**: Stores the last sent date in [last-sent.txt](file:///c:/teams-morning/last-sent.txt) to prevent duplicate messages if triggered multiple times.
-- **Chat Discovery Tool**: Includes a helper script ([get-chats.js](file:///c:/teams-morning/get-chats.js)) to easily discover and copy your Teams chat IDs.
+- **Discovery Tools**: Includes helper scripts to discover both Teams chat IDs ([get-chats.js](file:///c:/teams-morning/get-chats.js)) and Team/channel IDs ([get-channels.js](file:///c:/teams-morning/get-channels.js)).
 
 ---
 
@@ -27,6 +28,9 @@ An automated script that sends a daily morning greeting to a specified Microsoft
      - `User.Read`
      - `Chat.ReadBasic`
      - `ChatMessage.Send`
+     - `ChannelMessage.Send` *(required for posting to channels)*
+     - `Team.ReadBasic.All` *(optional, for running `get-channels`)*
+     - `Channel.ReadBasic.All` *(optional, for running `get-channels`)*
    - Grant admin consent if required by your organization.
 
 ---
@@ -45,6 +49,18 @@ An automated script that sends a daily morning greeting to a specified Microsoft
    ```
 
 3. **Fill in [config.json](file:///c:/teams-morning/config.json)**:
+   
+   **Option A: For a Teams Channel (Recommended)**:
+   ```json
+   {
+     "clientId": "your-azure-app-client-id",
+     "tenantId": "your-azure-ad-tenant-id",
+     "teamId": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+     "channelId": "19:xxxxxxxxxxxxxxxxxxxxxxxx@thread.tacv2"
+   }
+   ```
+
+   **Option B: For a 1-on-1 or Group Chat**:
    ```json
    {
      "clientId": "your-azure-app-client-id",
@@ -55,23 +71,26 @@ An automated script that sends a daily morning greeting to a specified Microsoft
 
 ---
 
-## Discovering Your Chat ID
+## Discovering Your IDs
 
-If you do not know the target `chatId`:
+### Finding Team & Channel IDs
+You have two easy options:
 
-1. Run the chat discovery script:
-   ```bash
-   npm run get-chats
-   ```
-2. Follow the prompt to visit `https://microsoft.com/devicelogin` and enter the displayed code.
-3. Once logged in, the script will output all chats associated with your account:
-   ```text
-   -----------------------------
-   Chat name: Morning Standup
-   Chat type: group
-   Chat ID: 19:4904ba34d01442bab28b7dafb054386e@thread.v2
-   ```
-4. Copy the relevant `Chat ID` into `chatId` inside `config.json`.
+- **Method 1 (CLI)**:
+  ```bash
+  npm run get-channels
+  ```
+  Follow the device code login prompt to view all joined teams and their channel IDs.
+
+- **Method 2 (Teams Desktop / Web)**:
+  In Microsoft Teams, click the `...` menu next to your channel -> **Get link to channel** -> Copy link. The link contains:
+  - `groupId=...` (this is your `teamId`)
+  - `/channel/<channelId>/...` (the URL-decoded channel ID starting with `19:`)
+
+### Finding Chat IDs (for 1-on-1 or group chats)
+```bash
+npm run get-chats
+```
 
 ---
 
@@ -85,40 +104,14 @@ npm run send
 ```
 
 **Execution Flow**:
-1. Checks that `clientId`, `tenantId`, and `chatId` exist in `config.json`.
+1. Checks that `clientId`, `tenantId`, and a valid destination (`chatId` OR `teamId` + `channelId`) exist in `config.json`.
 2. Checks that current time is before **10:30 AM**.
 3. Checks [last-sent.txt](file:///c:/teams-morning/last-sent.txt) to confirm no message was already sent today (`YYYY-MM-DD`).
 4. Attempts silent token acquisition from [token-cache.json](file:///c:/teams-morning/token-cache.json). If no valid session exists, initiates device code login in the terminal.
-5. Sends the greeting via Microsoft Graph API (`POST /v1.0/chats/{chatId}/messages`).
+5. Sends greeting to the configured destination:
+   - Channels: `POST /v1.0/teams/{teamId}/channels/{channelId}/messages`
+   - Chats: `POST /v1.0/chats/{chatId}/messages`
 6. Updates `last-sent.txt` with today's date upon successful delivery.
-
-### Diagnostic / Test Scripts
-- **Test Device Code Flow**:
-  ```bash
-  npm run test-device-code
-  ```
-  Directly verifies connectivity and response from the Microsoft OAuth device code endpoint.
-
----
-
-## Scheduling Daily Automation
-
-### Windows Task Scheduler
-To automatically trigger the message every weekday morning:
-
-1. Open **Task Scheduler** (`taskschd.msc`).
-2. Click **Create Task...**.
-3. **General**:
-   - Name: `Teams Morning Greeting`
-   - Select *Run only when user is logged on* (or *Run whether user is logged on or not* with stored credentials).
-4. **Triggers**:
-   - New -> Daily or Weekly (e.g., Monday through Friday at 9:00 AM).
-5. **Actions**:
-   - New -> Action: *Start a program*.
-   - Program/script: `node` (or full path like `C:\Program Files\nodejs\node.exe`).
-   - Add arguments: `send-teams.js`
-   - Start in: `C:\teams-morning`
-6. Save and test by right-clicking the task and selecting **Run**.
 
 ---
 
@@ -128,12 +121,16 @@ To automatically trigger the message every weekday morning:
 teams-morning/
 ├── config.json             # Local credentials (gitignored)
 ├── config.example.json     # Configuration template
-├── get-chats.js            # Helper script to list Teams chats & IDs
+├── constants.js            # Shared constants (scopes, URLs, cutoff times)
+├── get-channels.js         # Discovery script for Teams and channels
+├── get-chats.js            # Discovery script for 1-on-1 and group chats
 ├── last-sent.txt           # Tracks last successful send date (gitignored)
 ├── package.json            # Node.js dependencies & scripts
 ├── send-teams.js           # Core execution script
 ├── test-device-code.js     # Low-level OAuth endpoint test script
 ├── token-cache.json        # Serialized MSAL token cache (gitignored)
+├── AGENTS.md               # Developer conventions & guidelines
+├── PROGRESS.md             # Project progress tracker
 └── README.md               # Project documentation
 ```
 

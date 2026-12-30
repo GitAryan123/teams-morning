@@ -3,32 +3,41 @@ const {
   PublicClientApplication,
   InteractionRequiredAuthError,
 } = require("@azure/msal-node");
+const {
+  CACHE_FILE,
+  LAST_SENT_FILE,
+  CONFIG_FILE,
+  GRAPH_BASE_URL,
+  LOGIN_BASE_URL,
+  GRAPH_SCOPES,
+  MORNING_CUTOFF_HOUR,
+  MORNING_CUTOFF_MINUTE,
+  DEFAULT_MORNING_MESSAGE,
+} = require("./constants");
 
-const config = JSON.parse(fs.readFileSync("./config.json", "utf8"));
+if (!fs.existsSync(CONFIG_FILE)) {
+  console.error(`Missing ${CONFIG_FILE}. Please copy config.example.json to config.json first.`);
+  process.exit(1);
+}
 
-const CACHE_FILE = "./token-cache.json";
-const LAST_SENT_FILE = "./last-sent.txt";
-
-const GRAPH_SCOPES = ["User.Read", "Chat.ReadBasic", "ChatMessage.Send"];
+const config = JSON.parse(fs.readFileSync(CONFIG_FILE, "utf8"));
 
 const cachePlugin = {
   beforeCacheAccess: async (cacheContext) => {
-    if (fs.existsSync(CACHE_FILE)) {
+    if (fs.existsSync(CACHE_FILE))
       cacheContext.tokenCache.deserialize(fs.readFileSync(CACHE_FILE, "utf8"));
-    }
   },
 
   afterCacheAccess: async (cacheContext) => {
-    if (cacheContext.cacheHasChanged) {
+    if (cacheContext.cacheHasChanged)
       fs.writeFileSync(CACHE_FILE, cacheContext.tokenCache.serialize());
-    }
   },
 };
 
 const pca = new PublicClientApplication({
   auth: {
     clientId: config.clientId,
-    authority: `https://login.microsoftonline.com/${config.tenantId}`,
+    authority: `${LOGIN_BASE_URL}/${config.tenantId}`,
   },
   cache: {
     cachePlugin,
@@ -46,22 +55,20 @@ function getToday() {
 
 function isBefore1030() {
   const now = new Date();
-
   const minutes = now.getHours() * 60 + now.getMinutes();
 
-  return minutes < 10 * 60 + 30;
+  return minutes < MORNING_CUTOFF_HOUR * 60 + MORNING_CUTOFF_MINUTE;
 }
 
 function isWeekend(now = new Date()) {
   const day = now.getDay();
-  return day === 0 || day === 6; // 0 = Sunday, 6 = Saturday
+  return day === 0 || day === 6;
 }
 
 async function getToken() {
   const accounts = await pca.getTokenCache().getAllAccounts();
 
-  // Try existing login first
-  if (accounts.length > 0) {
+  if (accounts.length > 0)
     try {
       console.log("Using existing Microsoft login...");
 
@@ -70,20 +77,16 @@ async function getToken() {
         scopes: GRAPH_SCOPES,
       });
     } catch (error) {
-      if (!(error instanceof InteractionRequiredAuthError)) {
+      if (!(error instanceof InteractionRequiredAuthError))
         throw error;
-      }
 
       console.log("Existing login requires authentication again.");
     }
-  }
 
-  // First-time authentication
   console.log("Starting Microsoft login...");
 
   return await pca.acquireTokenByDeviceCode({
     scopes: GRAPH_SCOPES,
-
     deviceCodeCallback: (response) => {
       console.log("\n=================================");
       console.log(response.message);
@@ -93,43 +96,29 @@ async function getToken() {
 }
 
 async function main() {
-  // -------------------------------
-  // Validate configuration
-  // -------------------------------
-
-  if (!config.clientId) {
+  if (!config.clientId)
     throw new Error("clientId is missing in config.json");
-  }
 
-  if (!config.tenantId) {
+  if (!config.tenantId)
     throw new Error("tenantId is missing in config.json");
-  }
 
-  if (!config.chatId) {
-    throw new Error("chatId is missing in config.json");
-  }
+  const isChannelTarget = Boolean(config.teamId && config.channelId);
+  const isChatTarget = Boolean(config.chatId);
 
-  // -------------------------------
-  // Weekend check
-  // -------------------------------
+  if (!isChannelTarget && !isChatTarget)
+    throw new Error(
+      "Target destination missing in config.json. Provide either chatId OR (teamId and channelId).",
+    );
 
   if (isWeekend()) {
     console.log("Today is a weekend (Saturday or Sunday). Skipping message.");
     return;
   }
 
-  // -------------------------------
-  // Time check
-  // -------------------------------
-
   if (!isBefore1030()) {
     console.log("It is already 10:30 AM or later. Skipping message.");
     return;
   }
-
-  // -------------------------------
-  // Once-per-day check
-  // -------------------------------
 
   const today = getToday();
 
@@ -142,37 +131,32 @@ async function main() {
     }
   }
 
-  // -------------------------------
-  // Get Microsoft token
-  // -------------------------------
-
   const token = await getToken();
 
-  // -------------------------------
-  // Send Teams message
-  // -------------------------------
+  const targetUrl = isChannelTarget
+    ? `${GRAPH_BASE_URL}/teams/${encodeURIComponent(
+        config.teamId,
+      )}/channels/${encodeURIComponent(config.channelId)}/messages`
+    : `${GRAPH_BASE_URL}/chats/${encodeURIComponent(config.chatId)}/messages`;
 
-  console.log("Sending Teams message...");
+  const targetTypeDescription = isChannelTarget
+    ? `channel (${config.channelId}) in team (${config.teamId})`
+    : `chat (${config.chatId})`;
 
-  const response = await fetch(
-    `https://graph.microsoft.com/v1.0/chats/${encodeURIComponent(
-      config.chatId,
-    )}/messages`,
-    {
-      method: "POST",
+  console.log(`Sending Teams message to ${targetTypeDescription}...`);
 
-      headers: {
-        Authorization: `Bearer ${token.accessToken}`,
-        "Content-Type": "application/json",
-      },
-
-      body: JSON.stringify({
-        body: {
-          content: "🌅 Good morning! Have a productive day 🚀",
-        },
-      }),
+  const response = await fetch(targetUrl, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token.accessToken}`,
+      "Content-Type": "application/json",
     },
-  );
+    body: JSON.stringify({
+      body: {
+        content: DEFAULT_MORNING_MESSAGE,
+      },
+    }),
+  });
 
   const data = await response.json();
 
@@ -181,10 +165,6 @@ async function main() {
     console.error(JSON.stringify(data, null, 2));
     process.exit(1);
   }
-
-  // -------------------------------
-  // Mark as sent ONLY after success
-  // -------------------------------
 
   fs.writeFileSync(LAST_SENT_FILE, today);
 
